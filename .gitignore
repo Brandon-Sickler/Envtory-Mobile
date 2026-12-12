@@ -36,10 +36,18 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-example
 
 # generated native folders
 /ios
 /android
 
+
+# Environment files
 .env
+.env.*
+!.env.example
+
+# Windows
+Thumbs.db
+Desktop.ini
+.vscode/

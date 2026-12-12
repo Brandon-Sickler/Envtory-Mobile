@@ -1,98 +1,104 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+import { useEffect, useState } from "react";
+import { Button, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { db } from "../../database/setup";
 
 export default function HomeScreen() {
+  const [status, setStatus] = useState(db.currentStatus);
+  const [runCount, setRunCount] = useState<number>(0);
+  const [log, setLog] = useState("Ready to test.");
+
+  const refreshRunCount = async () => {
+    try {
+      const result = await db.get<{ count: number }>(
+        "SELECT COUNT(*) as count FROM runs",
+      );
+      setRunCount(result.count);
+    } catch (err: any) {
+      setLog(`Count error: ${err.message}`);
+    }
+  };
+
+  useEffect(() => {
+    refreshRunCount();
+
+    const unregister = db.registerListener({
+      statusChanged: (newStatus) => {
+        setStatus(newStatus);
+        console.log("PowerSync status:", JSON.stringify(newStatus));
+        refreshRunCount();
+      },
+    });
+    return () => unregister();
+  }, []);
+
+  const runSmokeTest = async () => {
+    try {
+      setLog("Inserting test run into local SQLite...");
+      const now = new Date().toISOString();
+      await db.execute(
+        "INSERT INTO runs (id, start_time, status) VALUES (uuid(), ?, ?)",
+        [now, "ACTIVE"],
+      );
+      await refreshRunCount();
+      setLog("Saved locally! Check Spring Boot terminal for POST /api/runs.");
+    } catch (err: any) {
+      setLog(`Error: ${err.message}`);
+    }
+  };
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
+    <SafeAreaView style={styles.container}>
+      <Text style={styles.title}>EnvTory Sync Diagnostics</Text>
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
+      <View style={styles.card}>
+        <Text style={styles.line}>
+          Connected: {status.connected ? "YES" : "NO"}
+        </Text>
+        <Text style={styles.line}>
+          Has Synced: {status.hasSynced ? "YES" : "NO"}
+        </Text>
+        <Text style={styles.line}>
+          Last Synced:{" "}
+          {status.lastSyncedAt
+            ? status.lastSyncedAt.toLocaleTimeString()
+            : "Never"}
+        </Text>
+        <Text style={styles.line}>Local Runs in SQLite: {runCount}</Text>
+        <Text style={styles.line}>
+          Upload Error: {status.dataFlowStatus?.uploadError?.message ?? "None"}
+        </Text>
+        <Text style={styles.line}>
+          Download Error:{" "}
+          {status.dataFlowStatus?.downloadError?.message ?? "None"}
+        </Text>
+      </View>
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+      <Button
+        title="Insert Test Run (Smoke Test)"
+        color="#10B981"
+        onPress={runSmokeTest}
+      />
+      <Text style={styles.log}>{log}</Text>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
-  },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    padding: 20,
+    backgroundColor: "#0B1117",
+    justifyContent: "center",
+    gap: 16,
   },
   title: {
-    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#10B981",
+    textAlign: "center",
   },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
-  },
+  card: { backgroundColor: "#161F2C", padding: 16, borderRadius: 12, gap: 8 },
+  line: { color: "#E2E8F0", fontSize: 15 },
+  log: { color: "#94A3B8", textAlign: "center", marginTop: 8 },
 });
