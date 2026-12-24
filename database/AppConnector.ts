@@ -1,108 +1,98 @@
 import { PowerSyncBackendConnector, CommonPowerSyncDatabase } from '@powersync/react-native';
 
-
 /**
- * APPConnector manages the connection between the local op-sqlite offline database and
- * the remote Spring Boot server. 
- * 
+ * AppConnector manages the connection between the local op-sqlite offline database and
+ * the remote Spring Boot server.
  */
-
 export class AppConnector implements PowerSyncBackendConnector {
+  private readonly SPRING_BOOT_BASE_URL = 'http://10.0.0.32:8080/api';
 
-    //First step is to authenticate with powersync service
-    async fetchCredentials() {
-        //THIS IS A TEMPORARY TOKEN FOR DEVELOPMENT PURPOSES ONLY. 
-        //In production need to use a new token.
-
-        return {
-            endpoint: process.env.EXPO_PUBLIC_POWERSYNC_ENDPOINT || '',
-            token: process.env.EXPO_PUBLIC_POWERSYNC_TOKEN || ''
+  // 1st step: Fetch a fresh, short-lived JWT from Spring Boot to authenticate with PowerSync
+  async fetchCredentials() {
+    const response = await fetch(`${this.SPRING_BOOT_BASE_URL}/auth/powersync-token`);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch PowerSync token (${response.status})`);
     }
-}
+    const { endpoint, token } = await response.json();
+    return { endpoint, token };
+  }
 
-    //2nd step is upload local changes to springboot backend
-    async uploadData(database: CommonPowerSyncDatabase) {
+  // 2nd step: Upload local changes to the Spring Boot backend
+  async uploadData(database: CommonPowerSyncDatabase) {
+    // Get the next batch of offline changes from the local queue
+    const transaction = await database.getNextCrudTransaction();
+    if (!transaction) return;
 
-        //get the next batch of offline changes from local queue
-        const transaction = await database.getNextCrudTransaction();
-        if (!transaction) return;
+    const { token } = await this.fetchCredentials();
 
-        //HARDCODING TEMP TOKEN FOR TESTING, REPLACE FOR DYNAMIC TOKEN IN PRODUCTION
-        //***************************************************************
-        const token = process.env.EXPO_PUBLIC_POWERSYNC_TOKEN;
-        const SPRING_BOOT_BASE_URL = "http://10.0.0.32:8080/api";
+    try {
+      // Loop through every insert, update, or delete the user made
+      for (const operation of transaction.crud) {
+        const { op, table, opData, id } = operation;
 
-        try {
-          //loop through every insert, update, or delete the user made
-          for (const operation of transaction.crud) {
-            const { op, table, opData, id } = operation;
+        let endpoint = `${this.SPRING_BOOT_BASE_URL}/${table}`;
+        let method = '';
+        let body = opData ? JSON.stringify({ id, ...opData }) : null;
 
-            let endpoint = `${SPRING_BOOT_BASE_URL}/${table}`;
-            let method = "";
-            let body = opData ? JSON.stringify({ id, ...opData }) : null;
-
-            /**
-             * Custom routing interceptor
-             * SPring boot uses nested routes for boards to enforse strict relational boundries
-             * This intercepts flat lumber_boards operations and formats them to /api/runs/{runId}/boards
-             *
-             */
-            if (table === "lumber_boards" && opData?.run_id) {
-              endpoint = `${SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/boards`;
-            } else if (table === "lumber_bundles") {
-              //renaming route for bundles
-              endpoint = `${SPRING_BOOT_BASE_URL}/bundles`;
-            } else if (table === "run_grades_allowed" && opData?.run_id) {
-              endpoint = `${SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/grades`;
-            } else if (table === "run_species_allowed" && opData?.run_id) {
-              endpoint = `${SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/species`;
-            } else if (table === "run_thicknesses_allowed" && opData?.run_id) {
-              endpoint = `${SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/thicknesses`;
-            } else if (
-              table === "lumber_bundle_lengths_included" &&
-              opData?.lumber_bundle_id
-            ) {
-              endpoint = `${SPRING_BOOT_BASE_URL}/bundles/${opData.lumber_bundle_id}/lengths`;
-            }
-            //Add additional interceptors here if lumber_bundles or other tables are also nested
-            //===========================================
-
-            //Map powersync's offline operation to the correct HTTP method
-            if (op === "PUT") {
-              method = "POST"; //New records
-            } else if (op === "PATCH") {
-              method = "PUT"; //Updates
-              endpoint = `${endpoint}/${id}`; //Append ID for standard REST update
-            } else if (op === "DELETE") {
-              method = "DELETE"; //Deletions
-              endpoint = `${endpoint}/${id}`;
-            }
-
-            //Send the request to the Spring Boot server
-            const response = await fetch(endpoint, {
-              method: method,
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-              },
-              body: method !== "DELETE" ? body : undefined,
-            });
-
-            if (!response.ok) {
-              const errorBody = await response.text();
-              throw new Error(
-                `Spring Boot rejected ${method} on ${table} (${response.status}): ${errorBody}`,
-              );
-            }
-          }
-
-          await transaction.complete();
-        } catch (error) {
-          console.error(
-            "Upload failed, Powersync will retry autmoatically:",
-            error,
-          );
-          throw error;
+        /**
+         * Custom routing interceptor:
+         * Spring Boot uses nested routes for boards to enforce strict relational boundaries.
+         * This intercepts flat lumber_boards operations and formats them to /api/runs/{runId}/boards.
+         */
+        if (table === 'lumber_boards') {
+          endpoint = opData?.run_id
+            ? `${this.SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/boards`
+            : `${this.SPRING_BOOT_BASE_URL}/boards`;
+        } else if (table === 'lumber_bundles') {
+          endpoint = `${this.SPRING_BOOT_BASE_URL}/bundles`;
+        } else if (table === 'run_grades_allowed' && opData?.run_id) {
+          endpoint = `${this.SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/grades`;
+        } else if (table === 'run_species_allowed' && opData?.run_id) {
+          endpoint = `${this.SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/species`;
+        } else if (table === 'run_thicknesses_allowed' && opData?.run_id) {
+          endpoint = `${this.SPRING_BOOT_BASE_URL}/runs/${opData.run_id}/thicknesses`;
+        } else if (
+          table === 'lumber_bundle_lengths_included' &&
+          opData?.lumber_bundle_id
+        ) {
+          endpoint = `${this.SPRING_BOOT_BASE_URL}/bundles/${opData.lumber_bundle_id}/lengths`;
         }
+
+        // Map PowerSync's offline operation to the correct HTTP method
+        if (op === 'PUT') {
+          method = 'POST'; // New records
+        } else if (op === 'PATCH') {
+          method = 'PUT'; // Updates
+          endpoint = `${endpoint}/${id}`;
+        } else if (op === 'DELETE') {
+          method = 'DELETE'; // Deletions
+          endpoint = `${endpoint}/${id}`;
+        }
+
+        console.log(`Syncing ${method} ${endpoint} ->`, body);
+
+        // Send the request to the Spring Boot server
+        const response = await fetch(endpoint, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: method !== 'DELETE' ? body : undefined,
+        });
+
+        if (!response.ok) {
+          const errorBody = await response.text();
+          throw new Error(
+            `Spring Boot rejected ${method} on ${table} (${response.status}): ${errorBody}`
+          );
+        }
+      }
+
+      await transaction.complete();
+    } catch (error) {
+      console.error('Upload failed, PowerSync will retry automatically:', error);
+      throw error;
     }
+  }
 }

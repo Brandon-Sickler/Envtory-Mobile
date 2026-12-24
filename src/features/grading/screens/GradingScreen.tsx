@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +15,7 @@ import GradeButtonGrid from "@/components/grading/GradeButtonGrid";
 import { RefTableModal } from "@/components/grading/RefTableModal";
 import { useGradingEngine } from "../hooks/useGradingEngine";
 import { generateRunReport } from "../../../../utils/exportReport";
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function GradingScreen() {
   const { state, actions } = useGradingEngine();

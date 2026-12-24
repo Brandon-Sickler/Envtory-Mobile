@@ -249,7 +249,7 @@ export const useGradingEngine = () => {
               gradeName,
               numericThickness,
               inputMode === "TAPE" ? width : null,
-              finalLength,
+              inputMode === "TAPE" ? finalLength : null,
               Math.round(finalSM),
               roundedBF,
             ],

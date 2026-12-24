@@ -51,3 +51,8 @@ yarn-error.*
 Thumbs.db
 Desktop.ini
 .vscode/
+
+
+# Database
+*.sqlite
+*.db
